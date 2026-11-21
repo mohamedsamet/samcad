@@ -194,15 +194,14 @@ where
 
     fn handle_new_project_choice(&mut self, choice: new_project::NewProjectChoice) {
         match choice {
-            new_project::NewProjectChoice::Save => match self.save() {
-                Ok(true) => {
+            new_project::NewProjectChoice::Save => {
+                // Cancelled save or failed save: keep the confirmation open so
+                // the user can choose again. The failure is shown in the error bar.
+                if let Ok(true) = self.save() {
                     self.new_project_dialog.close();
                     self.clear_project();
                 }
-                // Cancelled save or failed save: keep the confirmation open so
-                // the user can choose again. The failure is shown in the error bar.
-                Ok(false) | Err(_) => {}
-            },
+            }
             new_project::NewProjectChoice::Discard => {
                 self.new_project_dialog.close();
                 self.clear_project();
@@ -211,13 +210,10 @@ where
     }
 
     fn finish_open(&mut self, path: std::path::PathBuf) {
-        match self.load_file(path) {
-            Ok(()) => {
-                self.pending_open_path = None;
-                self.open_project_dialog.close();
-            }
-            // Keep both the dialog and the path so the user can retry or cancel.
-            Err(_) => {}
+        // Keep both the dialog and the path so the user can retry or cancel.
+        if let Ok(()) = self.load_file(path) {
+            self.pending_open_path = None;
+            self.open_project_dialog.close();
         }
     }
 
@@ -228,10 +224,11 @@ where
         };
 
         match choice {
-            open_project::OpenProjectChoice::Save => match self.save() {
-                Ok(true) => self.finish_open(path),
-                Ok(false) | Err(_) => {}
-            },
+            open_project::OpenProjectChoice::Save => {
+                if let Ok(true) = self.save() {
+                    self.finish_open(path);
+                }
+            }
             open_project::OpenProjectChoice::Discard => self.finish_open(path),
             open_project::OpenProjectChoice::Cancel => {
                 self.pending_open_path = None;
@@ -948,8 +945,10 @@ mod tests {
     fn save_as_uses_file_dialog_and_saves() {
         let ctx = egui::Context::default();
         let tools = SharedTools::default();
-        let mut mock_dialog = MockFileDialog::default();
-        mock_dialog.save_dialog_result = Some(PathBuf::from("/tmp/test.samcad"));
+        let mock_dialog = MockFileDialog {
+            save_dialog_result: Some(PathBuf::from("/tmp/test.samcad")),
+            ..Default::default()
+        };
         let mut app = test_app(ctx.clone(), tools.clone(), mock_dialog);
         let mut harness = Harness::with_context(ctx);
 
@@ -984,8 +983,10 @@ mod tests {
     fn save_as_new_uses_unique_path() {
         let ctx = egui::Context::default();
         let tools = SharedTools::default();
-        let mut mock_dialog = MockFileDialog::default();
-        mock_dialog.save_new_dialog_result = Some(PathBuf::from("/tmp/test (2).samcad"));
+        let mock_dialog = MockFileDialog {
+            save_new_dialog_result: Some(PathBuf::from("/tmp/test (2).samcad")),
+            ..Default::default()
+        };
         let mut app = test_app(ctx.clone(), tools.clone(), mock_dialog);
         let mut harness = Harness::with_context(ctx);
 
@@ -1006,8 +1007,10 @@ mod tests {
     fn save_without_path_triggers_save_as() {
         let ctx = egui::Context::default();
         let tools = SharedTools::default();
-        let mut mock_dialog = MockFileDialog::default();
-        mock_dialog.save_dialog_result = Some(PathBuf::from("/tmp/saved.samcad"));
+        let mock_dialog = MockFileDialog {
+            save_dialog_result: Some(PathBuf::from("/tmp/saved.samcad")),
+            ..Default::default()
+        };
         let mut app = test_app(ctx.clone(), tools.clone(), mock_dialog);
         let mut harness = Harness::with_context(ctx);
 
@@ -1047,8 +1050,10 @@ mod tests {
     fn open_without_dirty_changes_loads_immediately() {
         let ctx = egui::Context::default();
         let tools = SharedTools::default();
-        let mut mock_dialog = MockFileDialog::default();
-        mock_dialog.open_dialog_result = Some(PathBuf::from("/tmp/project.samcad"));
+        let mock_dialog = MockFileDialog {
+            open_dialog_result: Some(PathBuf::from("/tmp/project.samcad")),
+            ..Default::default()
+        };
         let mut app = test_app(ctx.clone(), tools, mock_dialog);
         let _harness = Harness::with_context(ctx);
 
@@ -1068,8 +1073,10 @@ mod tests {
     fn open_with_dirty_changes_opens_dialog() {
         let ctx = egui::Context::default();
         let tools = SharedTools::default();
-        let mut mock_dialog = MockFileDialog::default();
-        mock_dialog.open_dialog_result = Some(PathBuf::from("/tmp/project.samcad"));
+        let mock_dialog = MockFileDialog {
+            open_dialog_result: Some(PathBuf::from("/tmp/project.samcad")),
+            ..Default::default()
+        };
         let mut app = test_app(ctx.clone(), tools.clone(), mock_dialog);
         let mut harness = Harness::with_context(ctx);
 
@@ -1189,8 +1196,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // The parent directory does not exist, so the write must fail.
         let unwritable_path = dir.path().join("missing/test.samcad");
-        let mut mock_dialog = MockFileDialog::default();
-        mock_dialog.save_dialog_result = Some(unwritable_path);
+        let mock_dialog = MockFileDialog {
+            save_dialog_result: Some(unwritable_path),
+            ..Default::default()
+        };
         let mut app = test_app(ctx.clone(), tools, mock_dialog);
         let mut harness = Harness::with_context(ctx);
 
@@ -1221,8 +1230,10 @@ mod tests {
         tools.select(Tool::Point);
         let dir = tempfile::tempdir().unwrap();
         let missing_path = dir.path().join("missing.samcad");
-        let mut mock_dialog = MockFileDialog::default();
-        mock_dialog.open_dialog_result = Some(missing_path.clone());
+        let mock_dialog = MockFileDialog {
+            open_dialog_result: Some(missing_path.clone()),
+            ..Default::default()
+        };
         let mut app = test_app(ctx.clone(), tools, mock_dialog);
         let mut harness = Harness::with_context(ctx);
 

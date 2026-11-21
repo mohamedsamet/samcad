@@ -117,21 +117,11 @@ fn run_save_dialog(default_name: &str, confirm_overwrite: bool) -> Option<PathBu
 
 /// Mock implementation for testing - returns None to simulate user cancellation.
 #[cfg(test)]
+#[derive(Default)]
 pub struct MockFileDialog {
     pub save_dialog_result: Option<PathBuf>,
     pub save_new_dialog_result: Option<PathBuf>,
     pub open_dialog_result: Option<PathBuf>,
-}
-
-#[cfg(test)]
-impl Default for MockFileDialog {
-    fn default() -> Self {
-        Self {
-            save_dialog_result: None,
-            save_new_dialog_result: None,
-            open_dialog_result: None,
-        }
-    }
 }
 
 #[cfg(test)]
