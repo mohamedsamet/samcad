@@ -199,6 +199,7 @@ mod tests {
             }
         }
         fn clear(&self) {}
+        fn replace_document(&self, _: crate::core::document::Document) {}
         fn undo(&self) -> bool {
             false
         }

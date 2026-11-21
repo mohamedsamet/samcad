@@ -1,6 +1,6 @@
 //! Port trait definitions (the boundaries of the hexagon).
 
-use crate::core::document::Point;
+use crate::core::document::{Document, Point};
 use crate::core::model::Tool;
 
 /// Driving port (inbound): what a caller, such as the UI, may ask the
@@ -31,6 +31,12 @@ pub trait DrawingUseCase {
 
     /// Removes every entity and clears the undo/redo history.
     fn clear(&self);
+
+    /// Replaces the whole document without recording undoable commands.
+    ///
+    /// Used when loading a file: the loaded geometry is the new saved baseline,
+    /// so it must not be possible to undo it point by point.
+    fn replace_document(&self, document: Document);
 
     /// Undo the last operation.
     fn undo(&self) -> bool;

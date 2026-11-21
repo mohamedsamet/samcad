@@ -1,9 +1,12 @@
 use eframe::egui;
 
+use crate::adapters::config::{AdapterConfig, load_config};
 use crate::adapters::ui::file_dialog::FileDialog;
 use crate::adapters::window::WindowActionBridge;
-use crate::application::load::{LoadController, LoadUseCase, StdFileSystem as LoadStdFileSystem};
-use crate::application::save::{SaveController, SaveUseCase, StdFileSystem};
+use crate::application::load::{
+    LoadController, LoadError, LoadUseCase, StdFileSystem as LoadStdFileSystem,
+};
+use crate::application::save::{SaveController, SaveError, SaveUseCase, StdFileSystem};
 use crate::core::ports::{DrawingUseCase, ToolUseCase, WindowUseCase};
 use crate::presentation::canvas::Camera;
 use crate::presentation::component::MenuAction;
@@ -35,6 +38,10 @@ where
     camera: Camera,
     current_path: Option<std::path::PathBuf>,
     file_dialog: F,
+    error: Option<String>,
+    /// Configuration captured when the app is created. Rendering reads this
+    /// snapshot instead of touching the filesystem on every frame.
+    config: AdapterConfig,
 }
 
 impl<T, C, D, F> SamcadApp<T, C, D, F>
@@ -52,6 +59,28 @@ where
         window_bridge: WindowActionBridge,
         file_dialog: F,
     ) -> Self {
+        // Config is read exactly once here, at application startup. Rendering
+        // only reads the snapshot stored on the app.
+        Self::new_with_config(
+            cc,
+            window,
+            tools,
+            drawing,
+            window_bridge,
+            file_dialog,
+            load_config(),
+        )
+    }
+
+    fn new_with_config(
+        cc: &eframe::CreationContext<'_>,
+        window: T,
+        tools: C,
+        drawing: D,
+        window_bridge: WindowActionBridge,
+        file_dialog: F,
+        config: AdapterConfig,
+    ) -> Self {
         // Required so SVG ImageSource values can be rasterized and displayed.
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
@@ -67,6 +96,8 @@ where
             camera: Camera::default(),
             current_path: None,
             file_dialog,
+            error: None,
+            config,
         }
     }
 
@@ -93,38 +124,42 @@ where
         self.new_project_dialog.open();
     }
 
-    fn save_as(&mut self) -> bool {
+    /// `Ok(true)` when saved, `Ok(false)` when the user cancelled the dialog.
+    fn save_as(&mut self) -> Result<bool, SaveError> {
         match self.file_dialog.save_dialog("untitled.samcad") {
-            Some(path) => self.save_to(path),
-            None => false,
+            Some(path) => self.save_to(path).map(|()| true),
+            None => Ok(false),
         }
     }
 
-    fn save_as_new(&mut self) -> bool {
+    /// `Ok(true)` when saved, `Ok(false)` when the user cancelled the dialog.
+    fn save_as_new(&mut self) -> Result<bool, SaveError> {
         match self.file_dialog.save_new_dialog("untitled.samcad") {
-            Some(path) => self.save_to(path),
-            None => false,
+            Some(path) => self.save_to(path).map(|()| true),
+            None => Ok(false),
         }
     }
 
-    fn save(&mut self) -> bool {
+    /// `Ok(true)` when saved, `Ok(false)` when the user cancelled the dialog.
+    fn save(&mut self) -> Result<bool, SaveError> {
         match self.current_path.clone() {
-            Some(path) => self.save_to(path),
+            Some(path) => self.save_to(path).map(|()| true),
             None => self.save_as(),
         }
     }
 
-    fn save_to(&mut self, path: std::path::PathBuf) -> bool {
+    fn save_to(&mut self, path: std::path::PathBuf) -> Result<(), SaveError> {
         let saver = SaveController::new(StdFileSystem);
         match saver.save_as(path.clone(), &self.drawing, &self.camera) {
             Ok(()) => {
                 self.current_path = Some(path);
                 self.drawing.mark_saved();
-                true
+                self.error = None;
+                Ok(())
             }
             Err(e) => {
-                eprintln!("Failed to save: {}", e);
-                false
+                self.error = Some(format!("Failed to save: {e}"));
+                Err(e)
             }
         }
     }
@@ -132,7 +167,7 @@ where
     fn open(&mut self) {
         if let Some(path) = self.file_dialog.open_dialog() {
             if !self.drawing.is_dirty() {
-                self.load_file(path);
+                let _ = self.load_file(path);
                 return;
             }
             self.pending_open_path = Some(path);
@@ -140,19 +175,68 @@ where
         }
     }
 
-    fn load_file(&mut self, path: std::path::PathBuf) {
+    fn load_file(&mut self, path: std::path::PathBuf) -> Result<(), LoadError> {
         let loader = LoadController::new(LoadStdFileSystem);
         match loader.load(path.clone()) {
             Ok(result) => {
-                self.drawing.clear();
-                for point in result.document.points() {
-                    self.drawing.add_point(*point);
-                }
+                self.drawing.replace_document(result.document);
                 self.camera = result.camera;
                 self.current_path = Some(path);
-                self.drawing.mark_saved();
+                self.error = None;
+                Ok(())
             }
-            Err(e) => eprintln!("Failed to load: {}", e),
+            Err(e) => {
+                self.error = Some(format!("Failed to load: {e}"));
+                Err(e)
+            }
+        }
+    }
+
+    fn handle_new_project_choice(&mut self, choice: new_project::NewProjectChoice) {
+        match choice {
+            new_project::NewProjectChoice::Save => match self.save() {
+                Ok(true) => {
+                    self.new_project_dialog.close();
+                    self.clear_project();
+                }
+                // Cancelled save or failed save: keep the confirmation open so
+                // the user can choose again. The failure is shown in the error bar.
+                Ok(false) | Err(_) => {}
+            },
+            new_project::NewProjectChoice::Discard => {
+                self.new_project_dialog.close();
+                self.clear_project();
+            }
+        }
+    }
+
+    fn finish_open(&mut self, path: std::path::PathBuf) {
+        match self.load_file(path) {
+            Ok(()) => {
+                self.pending_open_path = None;
+                self.open_project_dialog.close();
+            }
+            // Keep both the dialog and the path so the user can retry or cancel.
+            Err(_) => {}
+        }
+    }
+
+    fn handle_open_project_choice(&mut self, choice: open_project::OpenProjectChoice) {
+        let Some(path) = self.pending_open_path.clone() else {
+            self.open_project_dialog.close();
+            return;
+        };
+
+        match choice {
+            open_project::OpenProjectChoice::Save => match self.save() {
+                Ok(true) => self.finish_open(path),
+                Ok(false) | Err(_) => {}
+            },
+            open_project::OpenProjectChoice::Discard => self.finish_open(path),
+            open_project::OpenProjectChoice::Cancel => {
+                self.pending_open_path = None;
+                self.open_project_dialog.close();
+            }
         }
     }
 }
@@ -180,7 +264,7 @@ where
         self.window_bridge.apply_to(ui.ctx());
 
         // A modal dialog owns the keyboard while it is open.
-        let dialog_open = self.new_project_dialog.is_open();
+        let dialog_open = self.new_project_dialog.is_open() || self.open_project_dialog.is_open();
 
         // Esc clears the active tool, if any (unless a dialog is open).
         if !dialog_open && ui.ctx().input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -213,7 +297,7 @@ where
                 input.key_pressed(egui::Key::S) && input.modifiers.ctrl && !input.modifiers.shift
             })
         {
-            self.save();
+            let _ = self.save();
         }
         // Ctrl+Shift+S: Save As
         else if !dialog_open
@@ -221,7 +305,7 @@ where
                 input.key_pressed(egui::Key::S) && input.modifiers.ctrl && input.modifiers.shift
             })
         {
-            self.save_as_new();
+            let _ = self.save_as_new();
         }
         // Ctrl+O: Open
         else if !dialog_open
@@ -244,10 +328,10 @@ where
                 MenuAction::NewProject => self.new_project(),
                 MenuAction::Open => self.open(),
                 MenuAction::Save => {
-                    self.save();
+                    let _ = self.save();
                 }
                 MenuAction::SaveAs => {
-                    self.save_as_new();
+                    let _ = self.save_as_new();
                 }
                 MenuAction::Export => {}
             }
@@ -255,7 +339,13 @@ where
         tool_panel::show(ui, &self.tools, &self.theme);
 
         // Drawing canvas, filled last so the panels keep their reserved space.
-        canvas::show(ui, &self.tools, &self.drawing, &mut self.camera);
+        canvas::show(
+            ui,
+            &self.tools,
+            &self.drawing,
+            &mut self.camera,
+            &self.config.graphics,
+        );
 
         // Modal dialogs paint over everything else. "Save" persists the current
         // drawing before starting a new project; "Don't Save" discards it.
@@ -267,14 +357,7 @@ where
             &new_project_model,
             &self.theme,
         ) {
-            match choice {
-                new_project::NewProjectChoice::Save => {
-                    if self.save() {
-                        self.clear_project();
-                    }
-                }
-                new_project::NewProjectChoice::Discard => self.clear_project(),
-            }
+            self.handle_new_project_choice(choice);
         }
 
         // Open file dialog: same pattern when there are unsaved changes.
@@ -286,17 +369,20 @@ where
             &open_project_model,
             &self.theme,
         ) {
-            if let Some(path) = self.pending_open_path.take() {
-                match choice {
-                    open_project::OpenProjectChoice::Save => {
-                        if self.save() {
-                            self.load_file(path);
-                        }
+            self.handle_open_project_choice(choice);
+        }
+
+        // Surface file errors in the UI. The dialogs above stay open on failure
+        // so the user can retry or cancel instead of silently losing the action.
+        if let Some(error) = self.error.clone() {
+            egui::Panel::bottom("error_bar").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.colored_label(egui::Color32::RED, format!("Error: {error}"));
+                    if ui.button("Dismiss").clicked() {
+                        self.error = None;
                     }
-                    open_project::OpenProjectChoice::Discard => self.load_file(path),
-                    open_project::OpenProjectChoice::Cancel => {}
-                }
-            }
+                });
+            });
         }
     }
 }
@@ -309,6 +395,7 @@ mod tests {
     use crate::adapters::ui::test_support::{Harness, RecordingWindow, SharedTools, points};
     use crate::adapters::window::WindowActionAdapter;
     use crate::application::drawing::DrawingController;
+    use crate::core::document::Point;
     use crate::core::model::Tool;
     use eframe::App;
     use egui::Context;
@@ -336,6 +423,25 @@ mod tests {
         tools: SharedTools,
     ) -> SamcadApp<RecordingWindow, SharedTools, DrawingController, MockFileDialog> {
         test_app(ctx, tools, MockFileDialog::default())
+    }
+
+    fn test_app_with_config(
+        ctx: Context,
+        tools: SharedTools,
+        file_dialog: MockFileDialog,
+        config: AdapterConfig,
+    ) -> SamcadApp<RecordingWindow, SharedTools, DrawingController, MockFileDialog> {
+        let cc = eframe::CreationContext::_new_kittest(ctx);
+        let (_actions, bridge) = WindowActionAdapter::channel();
+        SamcadApp::new_with_config(
+            &cc,
+            RecordingWindow::default(),
+            tools,
+            DrawingController::new(),
+            bridge,
+            file_dialog,
+            config,
+        )
     }
 
     #[test]
@@ -855,7 +961,7 @@ mod tests {
         assert!(app.drawing.is_dirty());
 
         // Trigger Save As
-        app.save_as();
+        assert!(matches!(app.save_as(), Ok(true)));
 
         // Should have saved (path set, dirty cleared)
         assert_eq!(app.current_path, Some(PathBuf::from("/tmp/test.samcad")));
@@ -870,9 +976,7 @@ mod tests {
         // Default is None (user cancelled)
         let mut app = test_app(ctx.clone(), tools, mock_dialog);
 
-        let result = app.save_as();
-
-        assert!(!result);
+        assert!(matches!(app.save_as(), Ok(false)));
         assert_eq!(app.current_path, None);
     }
 
@@ -890,9 +994,7 @@ mod tests {
             app.ui(ui, &mut eframe::Frame::_new_kittest());
         });
 
-        let result = app.save_as_new();
-
-        assert!(result);
+        assert!(matches!(app.save_as_new(), Ok(true)));
         assert_eq!(
             app.current_path,
             Some(PathBuf::from("/tmp/test (2).samcad"))
@@ -915,9 +1017,7 @@ mod tests {
         });
         assert_eq!(app.current_path, None);
 
-        let result = app.save();
-
-        assert!(result);
+        assert!(matches!(app.save(), Ok(true)));
         assert_eq!(app.current_path, Some(PathBuf::from("/tmp/saved.samcad")));
         assert!(!app.drawing.is_dirty());
     }
@@ -935,9 +1035,7 @@ mod tests {
         });
         app.current_path = Some(PathBuf::from("/tmp/existing.samcad"));
 
-        let result = app.save();
-
-        assert!(result);
+        assert!(matches!(app.save(), Ok(true)));
         assert_eq!(
             app.current_path,
             Some(PathBuf::from("/tmp/existing.samcad"))
@@ -1005,5 +1103,180 @@ mod tests {
 
         assert_eq!(app.pending_open_path, None);
         assert!(!app.open_project_dialog.is_open());
+    }
+
+    #[test]
+    fn open_confirmation_dialog_blocks_keyboard_shortcuts() {
+        let ctx = egui::Context::default();
+        let tools = SharedTools::default();
+        tools.select(Tool::Point);
+        let mut app = default_test_app(ctx.clone(), tools);
+        let mut harness = Harness::with_context(ctx);
+
+        harness.click(egui::pos2(100.0, 100.0), |ui| {
+            app.ui(ui, &mut eframe::Frame::_new_kittest());
+        });
+        assert_eq!(points(&app.drawing).len(), 1);
+
+        app.open_project_dialog.open();
+
+        harness.frame(
+            vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::CTRL),
+                egui::Event::Key {
+                    key: egui::Key::ControlLeft,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                },
+                egui::Event::Key {
+                    key: egui::Key::Z,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                },
+            ],
+            |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()),
+        );
+
+        assert_eq!(points(&app.drawing).len(), 1);
+        assert!(app.open_project_dialog.is_open());
+    }
+
+    #[test]
+    fn loading_a_document_does_not_create_undo_history() {
+        let ctx = egui::Context::default();
+        let tools = SharedTools::default();
+        let mut app = default_test_app(ctx.clone(), tools);
+        let _harness = Harness::with_context(ctx);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drawing.samcad");
+        std::fs::write(
+            &path,
+            r#"{
+                "samcad_version": 1,
+                "saved_at": "2026-11-20T15:30:00Z",
+                "machine": {"hostname": "test", "ip": "127.0.0.1"},
+                "document": {
+                    "version": 1,
+                    "points": [{"x": 1.0, "y": 2.0}, {"x": 3.0, "y": 4.0}]
+                },
+                "camera": {"origin_x": 0.0, "origin_y": 0.0, "zoom": 1.0}
+            }"#,
+        )
+        .unwrap();
+
+        app.load_file(path.clone()).unwrap();
+
+        let loaded = [Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 }];
+        assert_eq!(app.current_path, Some(path));
+        assert_eq!(points(&app.drawing), loaded);
+        assert!(!app.drawing.is_dirty());
+        assert!(!app.drawing.can_undo());
+
+        assert!(!app.drawing.undo());
+        assert_eq!(points(&app.drawing), loaded);
+    }
+
+    #[test]
+    fn save_failure_is_reported_and_confirmation_dialog_stays_open() {
+        let ctx = egui::Context::default();
+        let tools = SharedTools::default();
+        tools.select(Tool::Point);
+        let dir = tempfile::tempdir().unwrap();
+        // The parent directory does not exist, so the write must fail.
+        let unwritable_path = dir.path().join("missing/test.samcad");
+        let mut mock_dialog = MockFileDialog::default();
+        mock_dialog.save_dialog_result = Some(unwritable_path);
+        let mut app = test_app(ctx.clone(), tools, mock_dialog);
+        let mut harness = Harness::with_context(ctx);
+
+        harness.click(egui::pos2(100.0, 100.0), |ui| {
+            app.ui(ui, &mut eframe::Frame::_new_kittest());
+        });
+        assert!(app.drawing.is_dirty());
+
+        app.new_project();
+        assert!(app.new_project_dialog.is_open());
+
+        app.handle_new_project_choice(new_project::NewProjectChoice::Save);
+
+        assert!(app.new_project_dialog.is_open());
+        assert!(
+            app.error
+                .as_ref()
+                .is_some_and(|error| error.contains("Failed to save"))
+        );
+        assert_eq!(points(&app.drawing).len(), 1);
+        assert!(app.drawing.is_dirty());
+    }
+
+    #[test]
+    fn load_failure_is_reported_and_open_dialog_stays_open() {
+        let ctx = egui::Context::default();
+        let tools = SharedTools::default();
+        tools.select(Tool::Point);
+        let dir = tempfile::tempdir().unwrap();
+        let missing_path = dir.path().join("missing.samcad");
+        let mut mock_dialog = MockFileDialog::default();
+        mock_dialog.open_dialog_result = Some(missing_path.clone());
+        let mut app = test_app(ctx.clone(), tools, mock_dialog);
+        let mut harness = Harness::with_context(ctx);
+
+        harness.click(egui::pos2(100.0, 100.0), |ui| {
+            app.ui(ui, &mut eframe::Frame::_new_kittest());
+        });
+        assert!(app.drawing.is_dirty());
+
+        app.open();
+        assert!(app.open_project_dialog.is_open());
+        assert_eq!(app.pending_open_path, Some(missing_path.clone()));
+
+        app.handle_open_project_choice(open_project::OpenProjectChoice::Discard);
+
+        assert!(app.open_project_dialog.is_open());
+        assert_eq!(app.pending_open_path, Some(missing_path));
+        assert!(
+            app.error
+                .as_ref()
+                .is_some_and(|error| error.contains("Failed to load"))
+        );
+        assert_eq!(points(&app.drawing).len(), 1);
+        assert!(app.drawing.is_dirty());
+    }
+
+    #[test]
+    fn app_keeps_its_startup_config_across_frames() {
+        let ctx = egui::Context::default();
+        let tools = SharedTools::default();
+        let config = AdapterConfig {
+            graphics: crate::adapters::config::GraphicsConfig {
+                point_radius: 7.0,
+                point_color: egui::Color32::from_rgb(10, 20, 30),
+                ..Default::default()
+            },
+        };
+        let mut app = test_app_with_config(
+            ctx.clone(),
+            tools,
+            MockFileDialog::default(),
+            config.clone(),
+        );
+        let mut harness = Harness::with_context(ctx);
+
+        for _ in 0..3 {
+            harness.frame(vec![], |ui| {
+                app.ui(ui, &mut eframe::Frame::_new_kittest());
+            });
+        }
+
+        assert_eq!(app.config.graphics.point_radius, 7.0);
+        assert_eq!(
+            app.config.graphics.point_color,
+            egui::Color32::from_rgb(10, 20, 30)
+        );
     }
 }

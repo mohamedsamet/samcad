@@ -7,8 +7,9 @@ use super::theme::Theme;
 /// Renders any modal dialog described by a [`DialogModel`].
 ///
 /// Returns the action of the button the user clicked, if any. The dialog closes
-/// itself when a button is chosen, when the backdrop is clicked or when Esc is
-/// pressed; callers may keep it open by re-opening it after acting.
+/// itself when the backdrop is clicked or when Esc is pressed. When a button is
+/// chosen the caller decides whether to close it, so a failed operation can keep
+/// the confirmation visible for a retry.
 pub fn show<A: Copy + 'static>(
     ctx: &egui::Context,
     id: egui::Id,
@@ -45,11 +46,7 @@ pub fn show<A: Copy + 'static>(
         return None;
     }
 
-    let chosen = response.inner;
-    if chosen.is_some() {
-        state.close();
-    }
-    chosen
+    response.inner
 }
 
 #[cfg(test)]

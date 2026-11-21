@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Project skills placed in .opencode/skills/<id>/SKILL.md are discovered automatically.
+  // Add extra skill sources here (local directories, ~/ paths, or HTTP catalogs).
+  "skills": [
+    "/home/mohamed/projects/rust-skills/skills"
+  ],
+  "instructions": [
+    "/home/mohamed/projects/rust-skills/.opencode/instructions/rust-skills.md"
+  ]
+}

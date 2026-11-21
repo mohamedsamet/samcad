@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::adapters::util::env_parser::{parse_env_file, parse_rgba};
 
@@ -47,8 +47,16 @@ pub fn load_config() -> AdapterConfig {
         .unwrap_or_else(|_| PathBuf::from("."))
         .join("config");
 
-    let env_path = config_dir.join("samcad.env");
-    let raw = fs::read_to_string(&env_path).unwrap_or_default();
+    read_config_from(config_dir.join("samcad.env"))
+}
+
+/// Reads configuration from an explicit path.
+///
+/// Kept separate from [`load_config`] so the filesystem read can be tested
+/// without changing the process working directory, and so callers that own a
+/// config file path can load it directly.
+pub fn read_config_from(path: impl AsRef<Path>) -> AdapterConfig {
+    let raw = fs::read_to_string(path.as_ref()).unwrap_or_default();
     let map = parse_env_file(&raw);
 
     let graphics = GraphicsConfig {
@@ -223,6 +231,21 @@ mod tests {
         assert_eq!(
             cfg.graphics.snap_indicator_color,
             egui::Color32::from_rgba_unmultiplied(255, 0, 0, 128)
+        );
+    }
+
+    #[test]
+    fn read_config_from_reads_the_given_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.env");
+        fs::write(&path, "POINT_RADIUS=6.5\nPOINT_COLOR=10,20,30\n").unwrap();
+
+        let cfg = read_config_from(path);
+
+        assert_eq!(cfg.graphics.point_radius, 6.5);
+        assert_eq!(
+            cfg.graphics.point_color,
+            egui::Color32::from_rgb(10, 20, 30)
         );
     }
 }

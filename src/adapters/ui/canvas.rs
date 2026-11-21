@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::adapters::config::load_config;
+use crate::adapters::config::GraphicsConfig;
 use crate::core::document::Point;
 use crate::core::ports::{DrawingUseCase, ToolUseCase};
 use crate::presentation::canvas::{self, Camera, CanvasAction, SnapTarget};
@@ -21,10 +21,8 @@ pub fn show(
     tools: &dyn ToolUseCase,
     drawing: &dyn DrawingUseCase,
     camera: &mut Camera,
+    graphics: &GraphicsConfig,
 ) {
-    // Load adapter config once per frame (cheap; reads from cached file).
-    let cfg = load_config();
-
     egui::CentralPanel::default().show(ui, |ui| {
         let rect = ui.max_rect();
         let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
@@ -70,9 +68,9 @@ pub fn show(
             }
         }
 
-        paint_points(ui, rect, drawing, camera, &cfg.graphics);
+        paint_points(ui, rect, drawing, camera, graphics);
         if let Some(target) = snap_target {
-            paint_snap_indicator(ui, rect, target, camera, &cfg.graphics);
+            paint_snap_indicator(ui, rect, target, camera, graphics);
         }
     });
 }
@@ -82,7 +80,7 @@ fn paint_snap_indicator(
     rect: egui::Rect,
     target: SnapTarget,
     camera: &Camera,
-    graphics: &crate::adapters::config::GraphicsConfig,
+    graphics: &GraphicsConfig,
 ) {
     let screen = camera.world_to_screen(&target.world_point());
     if screen.x >= 0.0 && screen.x <= rect.width() && screen.y >= 0.0 && screen.y <= rect.height() {
@@ -140,7 +138,7 @@ fn paint_points(
     rect: egui::Rect,
     drawing: &dyn DrawingUseCase,
     camera: &Camera,
-    graphics: &crate::adapters::config::GraphicsConfig,
+    graphics: &GraphicsConfig,
 ) {
     let painter = ui.painter();
     let width = rect.width();
@@ -167,6 +165,7 @@ fn paint_points(
 mod tests {
     use super::*;
 
+    use crate::adapters::config::GraphicsConfig;
     use crate::adapters::ui::test_support::{Harness, button, moved, points};
     use crate::application::drawing::DrawingController;
     use crate::application::tool::ToolController;
@@ -192,7 +191,13 @@ mod tests {
         let mut camera = Camera::default();
 
         harness.click(egui::pos2(300.0, 200.0), |ui| {
-            show(ui, &tools, &drawing, &mut camera);
+            show(
+                ui,
+                &tools,
+                &drawing,
+                &mut camera,
+                &GraphicsConfig::default(),
+            );
         });
 
         assert_eq!(
@@ -218,7 +223,13 @@ mod tests {
         let mut camera = Camera::default();
 
         harness.click(CURSOR, |ui| {
-            show(ui, &tools, &drawing, &mut camera);
+            show(
+                ui,
+                &tools,
+                &drawing,
+                &mut camera,
+                &GraphicsConfig::default(),
+            );
         });
 
         assert!(points(&drawing).is_empty());
@@ -233,7 +244,13 @@ mod tests {
         let anchor = CURSOR - CANVAS_ORIGIN;
         let before = camera.screen_to_world(anchor.x, anchor.y);
         let mut render = |ui: &mut egui::Ui| {
-            show(ui, &tools, &drawing, &mut camera);
+            show(
+                ui,
+                &tools,
+                &drawing,
+                &mut camera,
+                &GraphicsConfig::default(),
+            );
         };
 
         harness.frame(vec![moved(CURSOR)], &mut render);
@@ -254,7 +271,13 @@ mod tests {
         let mut camera = Camera::default();
         let end = egui::pos2(CURSOR.x + 50.0, CURSOR.y + 30.0);
         let mut render = |ui: &mut egui::Ui| {
-            show(ui, &tools, &drawing, &mut camera);
+            show(
+                ui,
+                &tools,
+                &drawing,
+                &mut camera,
+                &GraphicsConfig::default(),
+            );
         };
 
         harness.frame(vec![moved(CURSOR)], &mut render);
@@ -285,7 +308,13 @@ mod tests {
         let mut camera = Camera::default();
         let end = egui::pos2(CURSOR.x - 20.0, CURSOR.y - 10.0);
         let mut render = |ui: &mut egui::Ui| {
-            show(ui, &tools, &drawing, &mut camera);
+            show(
+                ui,
+                &tools,
+                &drawing,
+                &mut camera,
+                &GraphicsConfig::default(),
+            );
         };
 
         harness.frame(vec![moved(CURSOR)], &mut render);
@@ -324,7 +353,13 @@ mod tests {
         drawing.add_point(cursor_world);
 
         let mut render = |ui: &mut egui::Ui| {
-            show(ui, &tools, &drawing, &mut camera);
+            show(
+                ui,
+                &tools,
+                &drawing,
+                &mut camera,
+                &GraphicsConfig::default(),
+            );
         };
 
         harness.frame(vec![moved(CURSOR)], &mut render);
@@ -334,6 +369,18 @@ mod tests {
         let pts = points(&drawing);
         assert_eq!(pts.len(), 2);
         assert_eq!(pts[0], pts[1]);
+    }
+
+    fn shape_uses_graphics(shape: &eframe::epaint::Shape, graphics: &GraphicsConfig) -> bool {
+        match shape {
+            eframe::epaint::Shape::Circle(circle) => {
+                circle.radius == graphics.point_radius && circle.fill == graphics.point_color
+            }
+            eframe::epaint::Shape::Vec(shapes) => shapes
+                .iter()
+                .any(|shape| shape_uses_graphics(shape, graphics)),
+            _ => false,
+        }
     }
 
     #[test]
@@ -348,7 +395,13 @@ mod tests {
         drawing.add_point(existing);
 
         let mut render = |ui: &mut egui::Ui| {
-            show(ui, &tools, &drawing, &mut camera);
+            show(
+                ui,
+                &tools,
+                &drawing,
+                &mut camera,
+                &GraphicsConfig::default(),
+            );
         };
 
         // The existing point is hundreds of px away: the click is not snapped
@@ -362,5 +415,39 @@ mod tests {
         assert_eq!(pts.len(), 2);
         assert_eq!(pts[1], cursor_world);
         assert_ne!(pts[1], existing);
+    }
+
+    #[test]
+    fn painting_uses_the_supplied_graphics_config() {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let tools = ToolController::new();
+        let drawing = DrawingController::new();
+        drawing.add_point(Point { x: 0.0, y: 0.0 });
+        let mut camera = Camera::default();
+        let graphics = GraphicsConfig {
+            point_color: egui::Color32::from_rgb(10, 20, 30),
+            point_radius: 7.0,
+            ..GraphicsConfig::default()
+        };
+
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            time: Some(0.0),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            show(ui, &tools, &drawing, &mut camera, &graphics);
+        });
+        let painted_with_config = output
+            .shapes
+            .iter()
+            .any(|clipped| shape_uses_graphics(&clipped.shape, &graphics));
+        output.drop_without_applying_deltas();
+
+        assert!(painted_with_config);
     }
 }

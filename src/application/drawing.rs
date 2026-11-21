@@ -50,6 +50,12 @@ impl DrawingUseCase for DrawingController {
         self.history.borrow_mut().clear();
     }
 
+    fn replace_document(&self, document: Document) {
+        *self.saved_points.borrow_mut() = document.points().to_vec();
+        *self.document.borrow_mut() = document;
+        self.history.borrow_mut().clear();
+    }
+
     fn undo(&self) -> bool {
         let mut history = self.history.borrow_mut();
         history.undo(&mut self.document.borrow_mut())
