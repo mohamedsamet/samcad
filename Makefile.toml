@@ -1,3 +1,20 @@
+[tasks.full]
+description = "Run fmt, clippy, build, and tests"
+script = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo build --locked",
+  "cargo test --locked",
+  "cargo make cov"
+]
+
+[tasks.ci]
+description = "Full CI pipeline: check + coverage gate"
+script = [
+  "cargo make full-check",
+  "cargo make cov",
+]
+
 [tasks.cov]
 description = "Run coverage and enforce 80% gate"
 script = [
