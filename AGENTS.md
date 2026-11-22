@@ -10,7 +10,12 @@
 - BLOCKING: Do never run or add tests if it not implicitly requested in the prompt.
 
 ## Check
-- BLOCKING: For each code change run cargo fmt and check and cargo build.
+- BLOCKING: For each code change run, in order:
+  1. `cargo fmt`
+  2. `cargo clippy --all-targets --locked -- -D warnings`
+  3. `cargo check`
+  4. `cargo build`
+- Run `cargo make e2e` and `cargo make check-coverage` only when explicitly requested in the prompt.
 
 ## Git
 - BLOCKING: Never commit or push until it is implicitly requested.

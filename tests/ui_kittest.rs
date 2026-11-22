@@ -78,7 +78,7 @@ fn harness(window: RecordingWindow, tools: SharedTools) -> Harness<'static, Test
 
     Harness::builder()
         .with_size(eframe::egui::vec2(1200.0, 800.0))
-        .with_context_setup(|ctx| egui_extras::install_image_loaders(ctx))
+        .with_context_setup(egui_extras::install_image_loaders)
         .build_eframe(move |cc| {
             SamcadApp::new(
                 cc,
