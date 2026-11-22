@@ -18,6 +18,7 @@
 ## Coverage Gate
 
 - When requested add test to handle coverage under 80%.
+- Use command cargo make check-coverage to check it
 
 ## Requirements
 

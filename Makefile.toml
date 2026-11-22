@@ -4,3 +4,8 @@ script = [
   "cargo llvm-cov --locked --lcov --output-path target/coverage/lcov.info",
   "python3 scripts/coverage_gate.py target/coverage/lcov.info 80"
 ]
+
+[tasks.e2e]
+description = "Run headless UI end-to-end tests with egui_kittest"
+command = "cargo"
+args = ["test", "--test", "ui_kittest"]
