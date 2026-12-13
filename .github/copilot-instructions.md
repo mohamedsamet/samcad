@@ -538,4 +538,47 @@ The Operations stage will eventually include:
 - Application code: Workspace root (NEVER in aidlc-docs/)
 - Documentation: aidlc-docs/ only
 - Project structure: See code-generation.md for patterns by project type
+
+<!-- bs-aidlc-extension-start -->
+## Business Services Extension: Workflow Archival
+
+This section is owned by the `bs-aidlc-workflow` plugin, not upstream AWS AI-DLC. It is bounded by `<!-- bs-aidlc-extension-start -->` and `<!-- bs-aidlc-extension-end -->` and is refreshed by `aidlc-init`.
+
+### Archive and Reset (ALWAYS — final stage)
+
+**Execute after** Build and Test completes, or after Operations when that stage is executed. This stage extends the upstream workflow, which otherwise ends after Build and Test.
+
+1. **MANDATORY**: Log the archive prompt and the user's response in `audit.md` with timestamps.
+2. Load `common/workflow-archive.md` and follow it exactly.
+3. Determine the story name from `aidlc-state.md` `## Requirement Source` — the `docs/<story-name>/` folder — or ask the user when no source is recorded. Valid names match `^[a-z0-9][a-z0-9-]*$`.
+4. Present the archive plan: source reference `docs/<story-name>/`, archive path `aidlc-docs/archive/<story-name>/`, the artifacts to move, and that the next workflow starts fresh directly under `aidlc-docs/`.
+5. Ask for explicit approval with two options:
+   - A) Archive and finish (recommended)
+   - B) Keep the workflow active
+6. On approval, move `aidlc-state.md`, `audit.md`, `inception/`, `construction/` and `operations/` into the archive, write `ARCHIVE.md` referencing the source folder, and append a row to `aidlc-docs/archive/index.md`.
+7. Report the archive path and confirm that `aidlc-docs/aidlc-state.md` no longer exists, so the next workflow starts fresh.
+
+**Do not archive** when any stage is incomplete, when the user chose to keep the workflow active, or when approval was not explicit.
+
+### Manual archive
+
+Run `/bs-aidlc-workflow:archive` (or use the `aidlc-archive` skill) to archive on demand.
+
+### Archive layout
+
+```text
+aidlc-docs/
+├── archive/
+│   ├── index.md
+│   └── <story-name>/
+│       ├── ARCHIVE.md          # source reference + metadata
+│       ├── aidlc-state.md
+│       ├── audit.md
+│       ├── inception/
+│       ├── construction/
+│       └── operations/
+├── aidlc-state.md              # created fresh by the next workflow
+└── audit.md                    # created fresh by the next workflow
+```
+<!-- bs-aidlc-extension-end -->
 <!-- aidlc-end -->
